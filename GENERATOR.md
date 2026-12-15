@@ -144,7 +144,7 @@ speed:
     lower: -0.08
     middle: 0.00
     upper: 0.10
-  luggage_penalty_mps: 0.04
+  luggage_penalty_mps: -0.04
   briefing_bonus_mps: 0.03
   noise_std_mps: 0.05
 ```
@@ -163,7 +163,7 @@ speed:
 ```yaml
 start_delay_sec:
   base: 18
-  age_slope_per_year: 0.08
+  age_slope_per_year: 0.008
   luggage_penalty_per_bag: 8
   briefing_bonus: -6
   noise_std: 3

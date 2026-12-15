@@ -43,7 +43,7 @@ hidden_model:
       lower: -0.08
       middle: 0.00
       upper: 0.10
-    luggage_penalty_mps: 0.04
+    luggage_penalty_mps: -0.04
     briefing_bonus_mps: 0.03
     noise_std_mps: 0.05
 

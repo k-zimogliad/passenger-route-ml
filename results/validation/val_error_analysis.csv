@@ -1,6 +1,6 @@
 model,split,group_type,group_value,n_samples,positive_rate,balanced_accuracy,accuracy,error_rate,confusion_matrix
-baseline_majority,val,deck,lower,245,0.6408163265306123,0.5,0.6408163265306123,0.35918367346938773,"[[0, 88], [0, 157]]"
-baseline_majority,val,deck,middle,132,0.8484848484848485,0.5,0.8484848484848485,0.1515151515151515,"[[0, 20], [0, 112]]"
-baseline_majority,val,deck,upper,223,0.7982062780269058,0.5,0.7982062780269058,0.2017937219730942,"[[0, 45], [0, 178]]"
-baseline_majority,val,age_status,known,565,0.7415929203539823,0.5,0.7415929203539823,0.2584070796460177,"[[0, 146], [0, 419]]"
-baseline_majority,val,age_status,missing,35,0.8,0.5,0.8,0.19999999999999996,"[[0, 7], [0, 28]]"
+baseline_majority,val,deck,lower,251,0.4900398406374502,0.5,0.4900398406374502,0.5099601593625498,"[[0, 128], [0, 123]]"
+baseline_majority,val,deck,middle,136,0.8014705882352942,0.5,0.8014705882352942,0.19852941176470584,"[[0, 27], [0, 109]]"
+baseline_majority,val,deck,upper,213,0.6901408450704225,0.5,0.6901408450704225,0.3098591549295775,"[[0, 66], [0, 147]]"
+baseline_majority,val,age_status,known,560,0.6303571428571428,0.5,0.6303571428571428,0.36964285714285716,"[[0, 207], [0, 353]]"
+baseline_majority,val,age_status,missing,40,0.65,0.5,0.65,0.35,"[[0, 14], [0, 26]]"

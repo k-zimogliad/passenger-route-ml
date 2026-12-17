@@ -1,2 +1,2 @@
 model,train_balanced_accuracy,val_balanced_accuracy,overfit_gap_ba,delta_vs_baseline_val,train_accuracy,val_accuracy,val_confusion_matrix
-baseline_majority,0.5,0.5,0.0,0.0,0.745,0.745,"[[0, 153], [0, 447]]"
+baseline_majority,0.5,0.5,0.0,0.0,0.6322222222222222,0.6316666666666667,"[[0, 221], [0, 379]]"

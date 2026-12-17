@@ -15,6 +15,7 @@ from src.constants import (
     ALL_FEATURES,
     FIGURES_DIR,
     MODEL_BASELINE,
+    MODEL_LOGREG,
     RANDOM_STATE,
     REDUCED_FEATURES,
     RESULTS_DIR,
@@ -22,6 +23,7 @@ from src.constants import (
     TRAIN_PATH,
     VAL_PATH,
 )
+from src.logreg import train_logreg
 
 # Пока src/metrics.py не добавлен, используем compute_metrics из src/baseline.py
 try:
@@ -54,14 +56,64 @@ def baseline_train_predict(
     return y_pred_train, y_pred_val
 
 
+# Обучает логистическую регрессию на заданном наборе признаков и возвращает прогнозы для train и val
+def logreg_train_predict(
+    df_train: pd.DataFrame,
+    df_val: pd.DataFrame,
+    features: list[str],
+    random_state: int = RANDOM_STATE,
+) -> tuple[np.ndarray, np.ndarray]:
+    prep, model = train_logreg(
+        df_train,
+        features=features,
+        params={"C": 1.0},
+        random_state=random_state,
+    )
+    y_pred_train = (model.predict_proba(prep.transform(df_train))[:, 1] >= 0.5).astype(int)
+    y_pred_val = (model.predict_proba(prep.transform(df_val))[:, 1] >= 0.5).astype(int)
+    return y_pred_train, y_pred_val
+
+
 # Возвращает словарь доступных моделей для абляции
 def get_default_runners() -> dict[str, TrainPredictRunner]:
     return {
         MODEL_BASELINE: baseline_train_predict,
+        MODEL_LOGREG: logreg_train_predict,
     }
 
 
-# Проводит абляцию признаков (полный и сокращённый наборы) на train и val
+# Формирует наборы признаков для поочерёдного и совместного исключения
+def build_ablation_feature_sets() -> list[tuple[str, list[str], str]]:
+    feature_sets: list[tuple[str, list[str], str]] = [
+        ("full", list(ALL_FEATURES), "none"),
+    ]
+    for col in ABLATION_DROP_FEATURES:
+        feature_sets.append(
+            (f"without_{col}", [f for f in ALL_FEATURES if f != col], col)
+        )
+    feature_sets.append(
+        ("reduced", list(REDUCED_FEATURES), ", ".join(ABLATION_DROP_FEATURES))
+    )
+    return feature_sets
+
+
+# Возвращает подписи наборов признаков для диаграммы абляции
+def get_feature_set_labels() -> dict[str, str]:
+    labels: dict[str, str] = {
+        "full": f"Все признаки ({len(ALL_FEATURES)})",
+    }
+    for col in ABLATION_DROP_FEATURES:
+        labels[f"without_{col}"] = f"Без {col} ({len(ALL_FEATURES) - 1})"
+    reduced_desc = (
+        "Без обоих"
+        if len(ABLATION_DROP_FEATURES) == 2
+        else f"Без {len(ABLATION_DROP_FEATURES)} призн."
+    )
+    labels["reduced"] = f"{reduced_desc} ({len(REDUCED_FEATURES)})"
+    return labels
+
+
+# Проводит абляцию признаков (полный набор, без каждого по отдельности и без обоих) на train и val
 def run_ablation_for_model(
     df_train: pd.DataFrame,
     df_val: pd.DataFrame,
@@ -69,10 +121,7 @@ def run_ablation_for_model(
     runner: TrainPredictRunner,
     random_state: int = RANDOM_STATE,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    feature_sets: list[tuple[str, list[str]]] = [
-        ("full", ALL_FEATURES),
-        ("reduced", REDUCED_FEATURES),
-    ]
+    feature_sets = build_ablation_feature_sets()
 
     y_true_train = df_train[TARGET_COL].to_numpy()
     y_true_val = df_val[TARGET_COL].to_numpy()
@@ -80,7 +129,7 @@ def run_ablation_for_model(
     detail_rows: list[dict[str, Any]] = []
     by_set: dict[str, dict[str, float]] = {}
 
-    for set_name, features in feature_sets:
+    for set_name, features, dropped_label in feature_sets:
         y_pred_train, y_pred_val = runner(df_train, df_val, features, random_state)
         train_metrics = compute_metrics(y_true_train, y_pred_train)
         val_metrics = compute_metrics(y_true_val, y_pred_val)
@@ -99,73 +148,99 @@ def run_ablation_for_model(
             {
                 "model": model_name,
                 "feature_set": set_name,
+                "dropped_features": dropped_label,
                 "n_features": len(features),
                 "features": ", ".join(features),
                 "train_balanced_accuracy": train_ba,
                 "val_balanced_accuracy": val_ba,
+                "delta_val_ba_vs_full": val_ba - by_set["full"]["val_ba"],
                 "overfit_gap_ba": train_ba - val_ba,
                 "train_accuracy": train_acc,
                 "val_accuracy": val_acc,
+                "delta_val_acc_vs_full": val_acc - by_set["full"]["val_acc"],
                 "val_confusion_matrix": str(_normalize_cm(val_metrics["confusion_matrix"])),
             }
         )
 
-    summary_row = {
+    summary_row: dict[str, Any] = {
         "model": model_name,
         "dropped_features": ", ".join(ABLATION_DROP_FEATURES),
         "full_val_ba": by_set["full"]["val_ba"],
-        "reduced_val_ba": by_set["reduced"]["val_ba"],
-        "delta_val_ba": by_set["reduced"]["val_ba"] - by_set["full"]["val_ba"],
-        "full_val_acc": by_set["full"]["val_acc"],
-        "reduced_val_acc": by_set["reduced"]["val_acc"],
-        "delta_val_acc": by_set["reduced"]["val_acc"] - by_set["full"]["val_acc"],
     }
+    for col in ABLATION_DROP_FEATURES:
+        set_key = f"without_{col}"
+        summary_row[f"{set_key}_val_ba"] = by_set[set_key]["val_ba"]
+        summary_row[f"delta_{set_key}_val_ba"] = by_set[set_key]["val_ba"] - by_set["full"]["val_ba"]
+
+    summary_row.update(
+        {
+            "reduced_val_ba": by_set["reduced"]["val_ba"],
+            "delta_val_ba": by_set["reduced"]["val_ba"] - by_set["full"]["val_ba"],
+            "full_val_acc": by_set["full"]["val_acc"],
+            "reduced_val_acc": by_set["reduced"]["val_acc"],
+            "delta_val_acc": by_set["reduced"]["val_acc"] - by_set["full"]["val_acc"],
+        }
+    )
     return detail_rows, summary_row
 
 
-# Строит график сравнения полного и сокращённого наборов признаков на val
+# Строит график сравнения наборов признаков при абляции на val
 def plot_ablation_results(metrics_df: pd.DataFrame, output_path: Path) -> Path:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     models = list(dict.fromkeys(metrics_df["model"].tolist()))
 
-    full_vals = [
-        float(
-            metrics_df.loc[
-                (metrics_df["model"] == m) & (metrics_df["feature_set"] == "full"),
-                "val_balanced_accuracy",
-            ].iloc[0]
-        )
-        for m in models
+    labels_map = get_feature_set_labels()
+    present_sets = [
+        set_name
+        for set_name in labels_map
+        if set_name in set(metrics_df["feature_set"].tolist())
     ]
-    reduced_vals = [
-        float(
-            metrics_df.loc[
-                (metrics_df["model"] == m) & (metrics_df["feature_set"] == "reduced"),
-                "val_balanced_accuracy",
-            ].iloc[0]
-        )
-        for m in models
-    ]
+    if not present_sets:
+        present_sets = list(dict.fromkeys(metrics_df["feature_set"].tolist()))
 
     x = np.arange(len(models))
-    width = 0.35
+    group_width = 0.78
+    bar_width = group_width / len(present_sets)
+    offsets = (np.arange(len(present_sets)) - (len(present_sets) - 1) / 2) * bar_width
 
-    fig, ax = plt.subplots(figsize=(max(6.5, 2.2 * len(models)), 4.5))
-    bars_full = ax.bar(x - width / 2, full_vals, width, label="Полный набор (5 признаков)")
-    bars_red = ax.bar(x + width / 2, reduced_vals, width, label="Без distance_m и briefing (3 признака)")
+    fig, ax = plt.subplots(figsize=(max(7.6, 2.8 * len(models)), 4.9))
+    all_bars: list[Any] = []
+
+    for idx, set_name in enumerate(present_sets):
+        vals = [
+            float(
+                metrics_df.loc[
+                    (metrics_df["model"] == m) & (metrics_df["feature_set"] == set_name),
+                    "val_balanced_accuracy",
+                ].iloc[0]
+            )
+            for m in models
+        ]
+        bars = ax.bar(
+            x + offsets[idx],
+            vals,
+            bar_width * 0.92,
+            label=labels_map.get(set_name, set_name),
+        )
+        all_bars.extend(bars)
 
     ax.set_xticks(x)
     ax.set_xticklabels(models)
-    ax.set_ylim(0.0, 1.08)
-    ax.set_ylabel("Balanced Accuracy (val)")
-    ax.set_title("Абляция признаков на валидационной выборке")
+    ax.set_ylim(0.0, 1.12)
+    ax.set_ylabel("Сбалансированная точность")
+    ax.set_title("Абляция признаков на валидационной выборке", pad=48)
     ax.grid(axis="y", linestyle="--", alpha=0.4)
-    ax.legend(loc="lower right")
+    ax.legend(
+        loc="lower center",
+        bbox_to_anchor=(0.5, 1.01),
+        ncol=2,
+        frameon=False,
+    )
 
-    for bar in (*bars_full, *bars_red):
+    for bar in all_bars:
         height = bar.get_height()
         ax.annotate(
-            f"{height:.3f}",
+            f"{height:.3f}".replace(".", ","),
             xy=(bar.get_x() + bar.get_width() / 2, height),
             xytext=(0, 3),
             textcoords="offset points",

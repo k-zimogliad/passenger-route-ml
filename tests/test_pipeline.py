@@ -5,6 +5,15 @@ import pandas as pd
 import pytest
 import yaml
 
+import src.evaluate as evaluate_module
+from src.ablation import (
+    baseline_train_predict,
+    build_ablation_feature_sets,
+    get_default_runners,
+    logreg_train_predict,
+    plot_ablation_results,
+    run_ablation_for_model,
+)
 from src.baseline import (
     compute_metrics,
     evaluate_split,
@@ -26,6 +35,9 @@ from src.constants import (
     ID_DIST,
     ID_LUGGAGE,
     MODEL_BASELINE,
+    MODEL_LOGREG,
+    MODEL_TREE_D3,
+    MODEL_TREE_D5,
     PREDICTION_COLS,
     RANDOM_STATE,
     RAW_DATA_PATH,
@@ -35,6 +47,7 @@ from src.constants import (
     TRAIN_PATH,
     VAL_PATH,
 )
+from src.logreg import train_logreg
 from src.split import create_split
 
 
@@ -198,3 +211,244 @@ def test_compute_metrics_values_and_matrix_sum() -> None:
     assert metrics["accuracy"] == pytest.approx(0.6)
     assert cm_list == [[1, 1], [1, 2]]
     assert sum(sum(row) for row in cm_list) == len(y_true)
+
+
+# Проверяет поочерёдные и совместный наборы абляции на baseline и построение графика
+def test_ablation_feature_sets_and_baseline_variants(
+    splits: tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame],
+    tmp_path,
+) -> None:
+    df_train, df_val, _ = splits
+    forbidden = set(HIDDEN_COLS) | {ID_COL, TARGET_COL}
+
+    feature_sets = build_ablation_feature_sets()
+    assert [name for name, _, _ in feature_sets] == [
+        "full",
+        f"without_{ID_DIST}",
+        f"without_{ID_BRIEFING}",
+        "reduced",
+    ]
+    for _, features, _ in feature_sets:
+        assert not (set(features) & forbidden)
+
+    by_name = {name: features for name, features, _ in feature_sets}
+    assert by_name["full"] == ALL_FEATURES
+    assert by_name[f"without_{ID_DIST}"] == [col for col in ALL_FEATURES if col != ID_DIST]
+    assert by_name[f"without_{ID_BRIEFING}"] == [col for col in ALL_FEATURES if col != ID_BRIEFING]
+    assert by_name["reduced"] == REDUCED_FEATURES
+
+    detail_rows, summary_row = run_ablation_for_model(
+        df_train,
+        df_val,
+        MODEL_BASELINE,
+        baseline_train_predict,
+        random_state=RANDOM_STATE,
+    )
+    assert len(detail_rows) == 4
+    for row in detail_rows:
+        assert row["delta_val_ba_vs_full"] == pytest.approx(0.0)
+        assert row["delta_val_acc_vs_full"] == pytest.approx(0.0)
+
+    assert summary_row["delta_val_ba"] == pytest.approx(0.0)
+    assert summary_row[f"delta_without_{ID_DIST}_val_ba"] == pytest.approx(0.0)
+    assert summary_row[f"delta_without_{ID_BRIEFING}_val_ba"] == pytest.approx(0.0)
+
+    fig_path = plot_ablation_results(pd.DataFrame(detail_rows), tmp_path / "ablation.png")
+    assert fig_path.exists()
+    assert fig_path.stat().st_size > 0
+
+
+# Проверяет, что абляция корректно различает одиночное и совместное исключение признаков
+def test_ablation_tracks_single_and_joint_feature_effects(
+    splits: tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame],
+) -> None:
+    df_train, df_val, _ = splits
+
+    def feature_sensitive_runner(
+        tr_df: pd.DataFrame,
+        va_df: pd.DataFrame,
+        features: list[str],
+        random_state: int,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        preds: list[np.ndarray] = []
+        for df_part in (tr_df, va_df):
+            has_dist = ID_DIST in features
+            has_brief = ID_BRIEFING in features
+            if has_dist and has_brief:
+                pred = df_part[TARGET_COL].to_numpy()
+            elif has_brief:
+                pred = (df_part[ID_BRIEFING] == 1).astype(int).to_numpy()
+            elif has_dist:
+                pred = (df_part[ID_DIST] <= 160).astype(int).to_numpy()
+            else:
+                pred = np.zeros(len(df_part), dtype=int)
+            preds.append(pred)
+        return preds[0], preds[1]
+
+    _, summary_row = run_ablation_for_model(
+        df_train,
+        df_val,
+        "mock_model",
+        feature_sensitive_runner,
+        random_state=RANDOM_STATE,
+    )
+
+    assert summary_row["full_val_ba"] == pytest.approx(1.0)
+    assert summary_row["reduced_val_ba"] == pytest.approx(0.5)
+    assert summary_row["delta_val_ba"] == pytest.approx(-0.5)
+    assert 0.5 < summary_row[f"without_{ID_DIST}_val_ba"] < 1.0
+    assert 0.5 < summary_row[f"without_{ID_BRIEFING}_val_ba"] < 1.0
+    assert summary_row[f"without_{ID_DIST}_val_ba"] != pytest.approx(
+        summary_row[f"without_{ID_BRIEFING}_val_ba"]
+    )
+    assert summary_row[f"delta_without_{ID_DIST}_val_ba"] < 0.0
+    assert summary_row[f"delta_without_{ID_BRIEFING}_val_ba"] < 0.0
+
+
+# Проверяет подключение logreg к абляции по умолчанию
+def test_ablation_includes_logreg_runner(
+    splits: tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame],
+) -> None:
+    df_train, df_val, _ = splits
+    runners = get_default_runners()
+
+    assert MODEL_BASELINE in runners
+    assert MODEL_LOGREG in runners
+    assert runners[MODEL_LOGREG] is logreg_train_predict
+
+    detail_rows, summary_row = run_ablation_for_model(
+        df_train,
+        df_val,
+        MODEL_LOGREG,
+        runners[MODEL_LOGREG],
+        random_state=RANDOM_STATE,
+    )
+    assert len(detail_rows) == 4
+    assert summary_row["full_val_ba"] > summary_row["reduced_val_ba"]
+    assert summary_row["delta_val_ba"] < 0.0
+
+
+# Проверяет автоматическое разрешение logreg при итоговой оценке и ошибку для неизвестной модели
+def test_evaluate_resolves_logreg_for_final_test_without_touching_real_test(
+    splits: tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame],
+    monkeypatch,
+    tmp_path,
+) -> None:
+    df_train, df_val, _ = splits
+    mock_test_path = tmp_path / "mock_test.csv"
+    df_val.to_csv(mock_test_path, index=False, encoding="utf-8")
+
+    monkeypatch.setattr(evaluate_module, "TEST_PATH", mock_test_path)
+    monkeypatch.setattr(evaluate_module, "PREDICTIONS_DIR", tmp_path / "predictions")
+    monkeypatch.setattr(evaluate_module, "TEST_RESULTS_DIR", tmp_path / "test")
+    monkeypatch.setattr(evaluate_module, "FIGURES_DIR", tmp_path / "figures")
+
+    res = evaluate_module.run_final_test_evaluation(MODEL_LOGREG, random_state=RANDOM_STATE)
+    metrics_df = res["test_metrics_df"]
+
+    assert list(metrics_df["model"]) == [
+        MODEL_BASELINE,
+        f"{MODEL_LOGREG}_full",
+        f"{MODEL_LOGREG}_reduced",
+    ]
+    by_model = metrics_df.set_index("model")["balanced_accuracy"]
+    assert by_model[f"{MODEL_LOGREG}_full"] > by_model[MODEL_BASELINE]
+    assert by_model[f"{MODEL_LOGREG}_full"] > by_model[f"{MODEL_LOGREG}_reduced"]
+
+    full_pred_df = pd.read_csv(
+        tmp_path / "predictions" / f"{MODEL_LOGREG}_full_test.csv",
+        encoding="utf-8",
+    )
+    assert list(full_pred_df.columns) == PREDICTION_COLS
+    assert len(full_pred_df) == len(df_val)
+
+    assert (tmp_path / "test" / "test_metrics.csv").exists()
+    assert (tmp_path / "test" / "test_error_analysis.csv").exists()
+    assert (tmp_path / "figures" / "p4_error_analysis_test.png").exists()
+
+    with pytest.raises(ValueError):
+        evaluate_module.run_final_test_evaluation("unknown_model")
+
+
+# Проверяет сквозную валидационную оценку, сравнение baseline и logreg и разбор ошибок по группам
+def test_validation_evaluation_integrates_baseline_and_logreg(
+    splits: tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame],
+    monkeypatch,
+    tmp_path,
+) -> None:
+    df_train, df_val, _ = splits
+    preds_dir = tmp_path / "predictions"
+    preds_dir.mkdir(parents=True, exist_ok=True)
+
+    baseline_model = train_baseline(df_train, features=ALL_FEATURES, random_state=RANDOM_STATE)
+    prep, logreg_model = train_logreg(df_train, ALL_FEATURES, {"C": 1.0}, RANDOM_STATE)
+
+    for split_name, df_split in (("train", df_train), ("val", df_val)):
+        save_predictions(
+            df_split,
+            predict_baseline(baseline_model, df_split, features=ALL_FEATURES),
+            split_name,
+            output_dir=preds_dir,
+        )
+        y_pred_logreg = (logreg_model.predict_proba(prep.transform(df_split))[:, 1] >= 0.5).astype(int)
+        pd.DataFrame(
+            {
+                PREDICTION_COLS[0]: df_split[ID_COL].to_numpy(),
+                PREDICTION_COLS[1]: df_split[TARGET_COL].to_numpy(),
+                PREDICTION_COLS[2]: y_pred_logreg,
+                PREDICTION_COLS[3]: MODEL_LOGREG,
+            }
+        ).to_csv(preds_dir / f"{MODEL_LOGREG}_{split_name}.csv", index=False, encoding="utf-8")
+
+    monkeypatch.setattr(evaluate_module, "PREDICTIONS_DIR", preds_dir)
+    monkeypatch.setattr(evaluate_module, "VALIDATION_DIR", tmp_path / "validation")
+    monkeypatch.setattr(evaluate_module, "FIGURES_DIR", tmp_path / "figures")
+
+    res = evaluate_module.run_validation_evaluation()
+    comparison_df = res["comparison_df"]
+    error_df = res["error_df"]
+
+    assert list(comparison_df["model"]) == [MODEL_LOGREG, MODEL_BASELINE]
+    assert res["selection"]["selected_model"] == MODEL_LOGREG
+    assert comparison_df.iloc[0]["delta_vs_baseline_val"] > 0.0
+
+    for model_name in (MODEL_LOGREG, MODEL_BASELINE):
+        model_errors = error_df[error_df["model"] == model_name]
+        deck_rows = model_errors[model_errors["group_type"] == "deck"]
+        age_rows = model_errors[model_errors["group_type"] == "age_status"]
+        assert set(deck_rows["group_value"]) == set(DECK_VALUES)
+        assert set(age_rows["group_value"]) == {"known", "missing"}
+        assert deck_rows["n_samples"].sum() == len(df_val)
+        assert age_rows["n_samples"].sum() == len(df_val)
+
+    assert (tmp_path / "validation" / "model_comparison.csv").exists()
+    assert (tmp_path / "validation" / "val_error_analysis.csv").exists()
+    assert (tmp_path / "figures" / "p4_error_analysis_val.png").exists()
+
+
+# Проверяет выбор модели с учётом допуска равенства 0.001 и приоритета простоты
+def test_select_best_model_respects_tiebreak_tolerance() -> None:
+    close_df = pd.DataFrame(
+        [
+            {"model": MODEL_TREE_D5, "val_balanced_accuracy": 0.9570},
+            {"model": MODEL_TREE_D3, "val_balanced_accuracy": 0.9565},
+            {"model": MODEL_LOGREG, "val_balanced_accuracy": 0.9562},
+        ]
+    )
+    assert evaluate_module.select_best_model(close_df)["selected_model"] == MODEL_LOGREG
+
+    trees_only_df = pd.DataFrame(
+        [
+            {"model": MODEL_TREE_D5, "val_balanced_accuracy": 0.9570},
+            {"model": MODEL_TREE_D3, "val_balanced_accuracy": 0.9565},
+        ]
+    )
+    assert evaluate_module.select_best_model(trees_only_df)["selected_model"] == MODEL_TREE_D3
+
+    clear_winner_df = pd.DataFrame(
+        [
+            {"model": MODEL_TREE_D5, "val_balanced_accuracy": 0.9600},
+            {"model": MODEL_LOGREG, "val_balanced_accuracy": 0.9550},
+        ]
+    )
+    assert evaluate_module.select_best_model(clear_winner_df)["selected_model"] == MODEL_TREE_D5

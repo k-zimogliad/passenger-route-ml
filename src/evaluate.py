@@ -33,6 +33,7 @@ from src.constants import (
     TRAIN_PATH,
     VAL_PATH,
 )
+from src.logreg import train_logreg
 
 # Пока src/metrics.py не добавлен участником 2, используем compute_metrics из src/baseline.py
 try:
@@ -267,34 +268,55 @@ def plot_group_errors(error_df: pd.DataFrame, output_path: Path) -> Path:
     model_name = str(error_df["model"].iloc[0])
     split_name = str(error_df["split"].iloc[0])
 
-    fig, axes = plt.subplots(1, 2, figsize=(11, 4.5), sharey=True)
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4.8), sharey=True)
     panels = [
-        ("deck", "По палубам (deck)"),
-        ("age_status", "По возрасту (known vs missing)"),
+        ("deck", "По палубам"),
+        ("age_status", "По статусу возраста"),
     ]
+    group_labels_ru = {
+        "lower": "нижняя",
+        "middle": "средняя",
+        "upper": "верхняя",
+        "known": "известен",
+        "missing": "пропуск",
+    }
+    split_labels_ru = {
+        "val": "валидация",
+        "test": "тест",
+    }
 
     for ax, (group_type, title) in zip(axes, panels):
         sub_df = error_df[error_df["group_type"] == group_type]
         x = np.arange(len(sub_df))
         width = 0.36
 
-        bars_ba = ax.bar(x - width / 2, sub_df["balanced_accuracy"], width, label="Balanced Accuracy")
-        bars_acc = ax.bar(x + width / 2, sub_df["accuracy"], width, label="Accuracy")
+        bars_ba = ax.bar(
+            x - width / 2,
+            sub_df["balanced_accuracy"],
+            width,
+            label="Сбалансированная точность",
+        )
+        bars_acc = ax.bar(
+            x + width / 2,
+            sub_df["accuracy"],
+            width,
+            label="Общая точность",
+        )
 
         labels = [
-            f"{val}\n(n={n})"
+            f"{group_labels_ru.get(str(val), str(val))}\n(n={n})"
             for val, n in zip(sub_df["group_value"], sub_df["n_samples"])
         ]
         ax.set_xticks(x)
         ax.set_xticklabels(labels)
-        ax.set_ylim(0.0, 1.08)
+        ax.set_ylim(0.0, 1.12)
         ax.set_title(title)
         ax.grid(axis="y", linestyle="--", alpha=0.4)
 
         for bar in (*bars_ba, *bars_acc):
             height = bar.get_height()
             ax.annotate(
-                f"{height:.3f}",
+                f"{height:.3f}".replace(".", ","),
                 xy=(bar.get_x() + bar.get_width() / 2, height),
                 xytext=(0, 3),
                 textcoords="offset points",
@@ -304,9 +326,18 @@ def plot_group_errors(error_df: pd.DataFrame, output_path: Path) -> Path:
             )
 
     axes[0].set_ylabel("Значение метрики")
-    axes[1].legend(loc="lower right")
-    fig.suptitle(f"Анализ ошибок по группам: {model_name} ({split_name})")
-    fig.tight_layout()
+    handles, legend_labels = axes[0].get_legend_handles_labels()
+    fig.legend(
+        handles,
+        legend_labels,
+        loc="upper center",
+        bbox_to_anchor=(0.5, 0.93),
+        ncol=2,
+        frameon=False,
+    )
+    split_ru = split_labels_ru.get(split_name, split_name)
+    fig.suptitle(f"Анализ ошибок по группам: {model_name} ({split_ru})", y=0.99)
+    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.87))
     fig.savefig(output_path, dpi=150, bbox_inches="tight")
     plt.close(fig)
     return output_path
@@ -352,6 +383,30 @@ def run_validation_evaluation() -> dict[str, Any]:
     }
 
 
+# Обучает логистическую регрессию и возвращает прогнозы для итоговой выборки
+def logreg_train_predict(
+    df_train: pd.DataFrame,
+    df_eval: pd.DataFrame,
+    features: list[str],
+    random_state: int = RANDOM_STATE,
+) -> np.ndarray:
+    prep, model = train_logreg(
+        df_train,
+        features=features,
+        params={"C": 1.0},
+        random_state=random_state,
+    )
+    return (model.predict_proba(prep.transform(df_eval))[:, 1] >= 0.5).astype(int)
+
+
+DEFAULT_TEST_RUNNERS: dict[
+    str,
+    Callable[[pd.DataFrame, pd.DataFrame, list[str], int], np.ndarray],
+] = {
+    MODEL_LOGREG: logreg_train_predict,
+}
+
+
 # Запускает однократную итоговую оценку выбранной модели и baseline на test
 # после переобучения на объединённой выборке train + val
 def run_final_test_evaluation(
@@ -363,6 +418,9 @@ def run_final_test_evaluation(
     df_val = pd.read_csv(VAL_PATH, encoding="utf-8")
     df_test = pd.read_csv(TEST_PATH, encoding="utf-8")
     df_train_val = pd.concat([df_train, df_val], ignore_index=True)
+
+    if train_predict_fn is None and selected_model_name != MODEL_BASELINE:
+        train_predict_fn = DEFAULT_TEST_RUNNERS.get(selected_model_name)
 
     if selected_model_name != MODEL_BASELINE and train_predict_fn is None:
         raise ValueError(

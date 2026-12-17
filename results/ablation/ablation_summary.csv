@@ -1,0 +1,2 @@
+model,dropped_features,full_val_ba,reduced_val_ba,delta_val_ba,full_val_acc,reduced_val_acc,delta_val_acc
+baseline_majority,"distance_m, briefing",0.5,0.5,0.0,0.6316666666666667,0.6316666666666667,0.0

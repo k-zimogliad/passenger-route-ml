@@ -1,3 +1,9 @@
-model,feature_set,n_features,features,train_balanced_accuracy,val_balanced_accuracy,overfit_gap_ba,train_accuracy,val_accuracy,val_confusion_matrix
-baseline_majority,full,5,"age, distance_m, luggage_count, deck, briefing",0.5,0.5,0.0,0.6322222222222222,0.6316666666666667,"[[0, 221], [0, 379]]"
-baseline_majority,reduced,3,"age, luggage_count, deck",0.5,0.5,0.0,0.6322222222222222,0.6316666666666667,"[[0, 221], [0, 379]]"
+model,feature_set,dropped_features,n_features,features,train_balanced_accuracy,val_balanced_accuracy,delta_val_ba_vs_full,overfit_gap_ba,train_accuracy,val_accuracy,delta_val_acc_vs_full,val_confusion_matrix
+baseline_majority,full,none,5,"age, distance_m, luggage_count, deck, briefing",0.5,0.5,0.0,0.0,0.6322222222222222,0.6316666666666667,0.0,"[[0, 221], [0, 379]]"
+baseline_majority,without_distance_m,distance_m,4,"age, luggage_count, deck, briefing",0.5,0.5,0.0,0.0,0.6322222222222222,0.6316666666666667,0.0,"[[0, 221], [0, 379]]"
+baseline_majority,without_briefing,briefing,4,"age, distance_m, luggage_count, deck",0.5,0.5,0.0,0.0,0.6322222222222222,0.6316666666666667,0.0,"[[0, 221], [0, 379]]"
+baseline_majority,reduced,"distance_m, briefing",3,"age, luggage_count, deck",0.5,0.5,0.0,0.0,0.6322222222222222,0.6316666666666667,0.0,"[[0, 221], [0, 379]]"
+logreg,full,none,5,"age, distance_m, luggage_count, deck, briefing",0.9421482008505939,0.9566434651798612,0.0,-0.014495264329267288,0.9472222222222222,0.9583333333333334,0.0,"[[210, 11], [14, 365]]"
+logreg,without_distance_m,distance_m,4,"age, luggage_count, deck, briefing",0.6486654383850398,0.6061796344273451,-0.3504638307525161,0.042485803957694634,0.7055555555555556,0.6633333333333333,-0.29500000000000004,"[[86, 135], [67, 312]]"
+logreg,without_briefing,briefing,4,"age, distance_m, luggage_count, deck",0.9303251052623196,0.949103976886066,-0.007539488293795249,-0.018778871623746363,0.9366666666666666,0.95,-0.008333333333333415,"[[209, 12], [18, 361]]"
+logreg,reduced,"distance_m, briefing",3,"age, luggage_count, deck",0.6441337163306591,0.6269117348583436,-0.3297317303215176,0.017221981472315462,0.7022222222222222,0.6883333333333334,-0.27,"[[87, 134], [53, 326]]"

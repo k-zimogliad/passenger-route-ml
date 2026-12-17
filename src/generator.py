@@ -25,27 +25,27 @@ from src.constants import (
 with open(GENERATOR_CONFIG_PATH, mode="r", encoding="utf-8") as f:
     cfg = yaml.safe_load(f)
 
-rng = np.random.default_rng(seed=RANDOM_STATE)
+
 n = cfg["dataset"]["n_samples"]
 
 
-def create_age() -> np.ndarray:
+def create_age(rng) -> np.ndarray:
     low = cfg["distributions"]["age"]["low"]
     high = cfg["distributions"]["age"]["high"]
     return rng.integers(low, high + 1, size=n).astype(float)
 
 
-def create_missing_for_age(age: np.ndarray) -> None:
+def create_missing_for_age(rng, age: np.ndarray) -> None:
     mask = rng.random(n) < cfg["dataset"]["age_missing_rate"]
     age[mask] = np.nan
 
 
-def create_deck() -> np.ndarray:
+def create_deck(rng) -> np.ndarray:
     deck_cfg = cfg["distributions"]["deck"]
     return rng.choice(deck_cfg["values"], p=deck_cfg["probs"], size=n)
 
 
-def create_distance_m(deck: np.ndarray) -> np.ndarray:
+def create_distance_m(rng, deck: np.ndarray) -> np.ndarray:
     dist_cfg = cfg["distributions"]["distance_m"]
     distance = np.empty(n, dtype=float)
 
@@ -66,17 +66,17 @@ def create_distance_m(deck: np.ndarray) -> np.ndarray:
     return np.round(distance, dist_cfg["decimals"])
 
 
-def create_luggage_count() -> np.ndarray:
+def create_luggage_count(rng) -> np.ndarray:
     luggage_cfg = cfg["distributions"]["luggage_count"]
     return rng.choice(luggage_cfg["values"], p=luggage_cfg["probs"], size=n)
 
 
-def create_briefing() -> np.ndarray:
+def create_briefing(rng) -> np.ndarray:
     briefing_cfg = cfg["distributions"]["briefing"]
     return rng.choice(briefing_cfg["values"], p=briefing_cfg["probs"], size=n)
 
 
-def create_speed(
+def create_speed(rng,
     age: np.ndarray,
     deck: np.ndarray,
     luggage_count: np.ndarray,
@@ -98,6 +98,7 @@ def create_speed(
 
 
 def create_start_delay_sec(
+    rng,
     age: np.ndarray,
     luggage_count: np.ndarray,
     briefing: np.ndarray,
@@ -113,7 +114,7 @@ def create_start_delay_sec(
     return np.clip(start_delay, 0.0, None)
 
 
-def create_random_delay_sec() -> np.ndarray:
+def create_random_delay_sec(rng) -> np.ndarray:
     delay_cfg = cfg["hidden_model"]["random_delay_sec"]
     rnd_delay = rng.normal(delay_cfg["mean"], delay_cfg["std"], size=n)
     return np.clip(rnd_delay, 0.0, None)
@@ -129,18 +130,18 @@ def create_target(
     return (total_time_sec <= limit).astype(int)
 
 
-def generate_dataset() -> tuple[pd.DataFrame, pd.DataFrame]:
+def generate_dataset(rng = np.random.default_rng(seed=RANDOM_STATE)) -> tuple[pd.DataFrame, pd.DataFrame]:
     passenger_id = np.arange(1, n + 1)
 
-    age = create_age()
-    deck = create_deck()
-    distance_m = create_distance_m(deck)
-    luggage_count = create_luggage_count()
-    briefing = create_briefing()
+    age = create_age(rng)
+    deck = create_deck(rng)
+    distance_m = create_distance_m(rng, deck)
+    luggage_count = create_luggage_count(rng)
+    briefing = create_briefing(rng)
 
-    actual_speed = create_speed(age, deck, luggage_count, briefing)
-    start_delay_sec = create_start_delay_sec(age, luggage_count, briefing)
-    random_delay_sec = create_random_delay_sec()
+    actual_speed = create_speed(rng, age, deck, luggage_count, briefing)
+    start_delay_sec = create_start_delay_sec(rng, age, luggage_count, briefing)
+    random_delay_sec = create_random_delay_sec(rng)
     travel_time_sec = distance_m / actual_speed
 
     time_limit = cfg["hidden_model"]["time_limit_sec"]
@@ -157,7 +158,7 @@ def generate_dataset() -> tuple[pd.DataFrame, pd.DataFrame]:
         }
     )
 
-    create_missing_for_age(age)
+    create_missing_for_age(rng, age)
 
     raw_df = pd.DataFrame(
         {

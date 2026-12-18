@@ -1,0 +1,4 @@
+model,split,n_samples,balanced_accuracy,accuracy,confusion_matrix
+baseline_majority,test,600,0.5,0.6316666666666667,"[[0, 221], [0, 379]]"
+logreg_full,test,600,0.9432538592867632,0.9533333333333334,"[[200, 21], [7, 372]]"
+logreg_reduced,test,600,0.6638629878580212,0.7183333333333334,"[[101, 120], [49, 330]]"

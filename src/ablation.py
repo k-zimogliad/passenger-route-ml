@@ -16,6 +16,7 @@ from src.constants import (
     FIGURES_DIR,
     MODEL_BASELINE,
     MODEL_LOGREG,
+    MODEL_TREE_D5,
     RANDOM_STATE,
     REDUCED_FEATURES,
     RESULTS_DIR,
@@ -24,6 +25,7 @@ from src.constants import (
     VAL_PATH,
 )
 from src.logreg import train_logreg
+from src.trees import fit_preprocessor, train_tree, transform_features
 
 # Пока src/metrics.py не добавлен, используем compute_metrics из src/baseline.py
 try:
@@ -74,11 +76,34 @@ def logreg_train_predict(
     return y_pred_train, y_pred_val
 
 
+# Обучает решающее дерево (по умолчанию выбранную конфигурацию tree_d5) и возвращает прогнозы
+def tree_train_predict(
+    df_train: pd.DataFrame,
+    df_val: pd.DataFrame,
+    features: list[str],
+    random_state: int = RANDOM_STATE,
+    max_depth: int | None = 5,
+    min_samples_leaf: int = 5,
+) -> tuple[np.ndarray, np.ndarray]:
+    pre = fit_preprocessor(df_train, features)
+    x_train = transform_features(pre, df_train)
+    x_val = transform_features(pre, df_val)
+    clf = train_tree(
+        x_train,
+        df_train[TARGET_COL].to_numpy(),
+        max_depth=max_depth,
+        min_samples_leaf=min_samples_leaf,
+        random_state=random_state,
+    )
+    return clf.predict(x_train), clf.predict(x_val)
+
+
 # Возвращает словарь доступных моделей для абляции
 def get_default_runners() -> dict[str, TrainPredictRunner]:
     return {
         MODEL_BASELINE: baseline_train_predict,
         MODEL_LOGREG: logreg_train_predict,
+        MODEL_TREE_D5: tree_train_predict,
     }
 
 

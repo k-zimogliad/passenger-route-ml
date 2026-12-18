@@ -1,5 +1,6 @@
 import argparse
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,7 @@ from src.constants import (
     VAL_PATH,
 )
 from src.logreg import train_logreg
+from src.trees import fit_preprocessor, train_tree, transform_features
 
 # Пока src/metrics.py не добавлен участником 2, используем compute_metrics из src/baseline.py
 try:
@@ -65,6 +67,23 @@ def _normalize_cm(cm: Any) -> list[list[int]]:
     return cm.tolist() if hasattr(cm, "tolist") else cm
 
 
+def _build_metric_row(
+    model_name: str,
+    split_name: str,
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+) -> dict[str, Any]:
+    metrics = compute_metrics(y_true, y_pred)
+    return {
+        "model": model_name,
+        "split": split_name,
+        "n_samples": len(y_true),
+        "balanced_accuracy": float(metrics["balanced_accuracy"]),
+        "accuracy": float(metrics["accuracy"]),
+        "confusion_matrix": str(_normalize_cm(metrics["confusion_matrix"])),
+    }
+
+
 # Собирает метрики по всем сохранённым CSV-прогнозам для указанных выборок
 def collect_prediction_metrics(
     predictions_dir: Path = PREDICTIONS_DIR,
@@ -82,21 +101,13 @@ def collect_prediction_metrics(
                 continue
 
             model_name = str(pred_df["model"].iloc[0])
-            metrics = compute_metrics(
-                pred_df["y_true"].to_numpy(),
-                pred_df["y_pred"].to_numpy(),
-            )
-            cm_list = _normalize_cm(metrics["confusion_matrix"])
-
             rows.append(
-                {
-                    "model": model_name,
-                    "split": split_name,
-                    "n_samples": len(pred_df),
-                    "balanced_accuracy": float(metrics["balanced_accuracy"]),
-                    "accuracy": float(metrics["accuracy"]),
-                    "confusion_matrix": str(cm_list),
-                }
+                _build_metric_row(
+                    model_name,
+                    split_name,
+                    pred_df["y_true"].to_numpy(),
+                    pred_df["y_pred"].to_numpy(),
+                )
             )
 
     if not rows:
@@ -399,11 +410,36 @@ def logreg_train_predict(
     return (model.predict_proba(prep.transform(df_eval))[:, 1] >= 0.5).astype(int)
 
 
+# Обучает решающее дерево и возвращает прогнозы для итоговой выборки
+def tree_train_predict(
+    df_train: pd.DataFrame,
+    df_eval: pd.DataFrame,
+    features: list[str],
+    random_state: int = RANDOM_STATE,
+    max_depth: int | None = 5,
+    min_samples_leaf: int = 5,
+) -> np.ndarray:
+    pre = fit_preprocessor(df_train, features)
+    x_train = transform_features(pre, df_train)
+    x_eval = transform_features(pre, df_eval)
+    clf = train_tree(
+        x_train,
+        df_train[TARGET_COL].to_numpy(),
+        max_depth=max_depth,
+        min_samples_leaf=min_samples_leaf,
+        random_state=random_state,
+    )
+    return clf.predict(x_eval)
+
+
 DEFAULT_TEST_RUNNERS: dict[
     str,
     Callable[[pd.DataFrame, pd.DataFrame, list[str], int], np.ndarray],
 ] = {
     MODEL_LOGREG: logreg_train_predict,
+    MODEL_TREE_D3: partial(tree_train_predict, max_depth=3),
+    MODEL_TREE_D5: partial(tree_train_predict, max_depth=5),
+    MODEL_TREE_DNONE: partial(tree_train_predict, max_depth=None),
 }
 
 
@@ -476,17 +512,8 @@ def run_final_test_evaluation(
         PREDICTIONS_DIR.mkdir(parents=True, exist_ok=True)
         pred_df.to_csv(PREDICTIONS_DIR / f"{variant_name}_test.csv", index=False, encoding="utf-8")
 
-        metrics = compute_metrics(y_true_test, y_pred)
-        cm_list = _normalize_cm(metrics["confusion_matrix"])
         test_rows.append(
-            {
-                "model": variant_name,
-                "split": "test",
-                "n_samples": len(df_test),
-                "balanced_accuracy": float(metrics["balanced_accuracy"]),
-                "accuracy": float(metrics["accuracy"]),
-                "confusion_matrix": str(cm_list),
-            }
+            _build_metric_row(variant_name, "test", y_true_test, y_pred)
         )
         error_frames.append(analyze_errors_by_groups(df_test, y_pred, variant_name, "test"))
 

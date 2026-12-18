@@ -6,13 +6,16 @@ import pytest
 import yaml
 
 import src.evaluate as evaluate_module
+import src.trees as trees_module
 from src.ablation import (
     baseline_train_predict,
     build_ablation_feature_sets,
     get_default_runners,
     logreg_train_predict,
     plot_ablation_results,
+    run_ablation,
     run_ablation_for_model,
+    tree_train_predict,
 )
 from src.baseline import (
     compute_metrics,
@@ -38,6 +41,7 @@ from src.constants import (
     MODEL_LOGREG,
     MODEL_TREE_D3,
     MODEL_TREE_D5,
+    MODEL_TREE_DNONE,
     PREDICTION_COLS,
     RANDOM_STATE,
     RAW_DATA_PATH,
@@ -452,3 +456,104 @@ def test_select_best_model_respects_tiebreak_tolerance() -> None:
         ]
     )
     assert evaluate_module.select_best_model(clear_winner_df)["selected_model"] == MODEL_TREE_D5
+
+
+# Проверяет подключение выбранного дерева (tree_d5) к абляции по умолчанию
+def test_ablation_includes_tree_runner(
+    splits: tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame],
+) -> None:
+    df_train, df_val, _ = splits
+    runners = get_default_runners()
+
+    assert MODEL_TREE_D5 in runners
+    assert runners[MODEL_TREE_D5] is tree_train_predict
+
+    detail_rows, summary_row = run_ablation_for_model(
+        df_train,
+        df_val,
+        MODEL_TREE_D5,
+        runners[MODEL_TREE_D5],
+        random_state=RANDOM_STATE,
+    )
+    assert len(detail_rows) == 4
+    assert summary_row["full_val_ba"] > summary_row["reduced_val_ba"]
+    assert summary_row["delta_val_ba"] < 0.0
+
+
+# Проверяет сохранение train/val-прогнозов деревьев и разрешение tree-раннера на итоговой оценке
+def test_trees_predictions_integrate_with_evaluate_and_test_runner(
+    splits: tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame],
+    monkeypatch,
+    tmp_path,
+) -> None:
+    _, df_val, _ = splits
+    preds_dir = tmp_path / "predictions"
+    val_dir = tmp_path / "validation"
+    preds_dir.mkdir(parents=True, exist_ok=True)
+    val_dir.mkdir(parents=True, exist_ok=True)
+
+    monkeypatch.setattr(trees_module, "PREDICTIONS_DIR", preds_dir)
+    monkeypatch.setattr(trees_module, "VALIDATION_DIR", val_dir)
+    trees_module.run_main_tree_experiments()
+
+    for model_name in (MODEL_TREE_D3, MODEL_TREE_D5, MODEL_TREE_DNONE):
+        assert (preds_dir / f"{model_name}_train.csv").exists()
+        assert (preds_dir / f"{model_name}_val.csv").exists()
+
+    monkeypatch.setattr(evaluate_module, "PREDICTIONS_DIR", preds_dir)
+    monkeypatch.setattr(evaluate_module, "VALIDATION_DIR", val_dir)
+    monkeypatch.setattr(evaluate_module, "FIGURES_DIR", tmp_path / "figures")
+
+    val_res = evaluate_module.run_validation_evaluation()
+    comparison_df = val_res["comparison_df"]
+    trees_metrics_df = pd.read_csv(val_dir / "trees_metrics.csv", encoding="utf-8")
+
+    assert set(comparison_df["model"]) == {MODEL_TREE_D3, MODEL_TREE_D5, MODEL_TREE_DNONE}
+    assert comparison_df["train_balanced_accuracy"].notna().all()
+    assert comparison_df["train_accuracy"].notna().all()
+    assert comparison_df["overfit_gap_ba"].notna().all()
+
+    cmp_by_model = comparison_df.set_index("model")
+    for model_name in (MODEL_TREE_D3, MODEL_TREE_D5, MODEL_TREE_DNONE):
+        for split_name, cmp_col in (("train", "train_balanced_accuracy"), ("val", "val_balanced_accuracy")):
+            expected_ba = float(
+                trees_metrics_df.loc[
+                    (trees_metrics_df["model"] == model_name)
+                    & (trees_metrics_df["split"] == split_name),
+                    "balanced_accuracy",
+                ].iloc[0]
+            )
+            assert cmp_by_model.loc[model_name, cmp_col] == pytest.approx(expected_ba)
+
+    assert {MODEL_TREE_D3, MODEL_TREE_D5, MODEL_TREE_DNONE}.issubset(
+        evaluate_module.DEFAULT_TEST_RUNNERS
+    )
+
+    mock_test_path = tmp_path / "mock_test.csv"
+    df_val.to_csv(mock_test_path, index=False, encoding="utf-8")
+    monkeypatch.setattr(evaluate_module, "TEST_PATH", mock_test_path)
+    monkeypatch.setattr(evaluate_module, "TEST_RESULTS_DIR", tmp_path / "test")
+
+    test_res = evaluate_module.run_final_test_evaluation(MODEL_TREE_D5, random_state=RANDOM_STATE)
+    assert list(test_res["test_metrics_df"]["model"]) == [
+        MODEL_BASELINE,
+        f"{MODEL_TREE_D5}_full",
+        f"{MODEL_TREE_D5}_reduced",
+    ]
+
+
+# Проверяет полный запуск run_ablation() для всех подключённых моделей по умолчанию
+def test_run_ablation_runs_all_default_models(tmp_path) -> None:
+    ablation_dir = tmp_path / "ablation"
+    figure_path = tmp_path / "p4_ablation_val.png"
+
+    res = run_ablation(output_dir=ablation_dir, figure_path=figure_path)
+    metrics_df = res["metrics_df"]
+    summary_df = res["summary_df"]
+
+    assert summary_df["model"].tolist() == [MODEL_BASELINE, MODEL_LOGREG, MODEL_TREE_D5]
+    assert len(metrics_df) == 12
+    assert (ablation_dir / "ablation_metrics.csv").exists()
+    assert (ablation_dir / "ablation_summary.csv").exists()
+    assert figure_path.exists()
+    assert figure_path.stat().st_size > 0

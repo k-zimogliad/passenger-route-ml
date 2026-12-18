@@ -153,8 +153,7 @@ def run_main_tree_experiments() -> pd.DataFrame:
                     **unpack_metrics(metrics),
                 }
             )
-            if split_name == "val":
-                save_predictions(df, y, y_pred, model_name, "val")
+            save_predictions(df, y, y_pred, model_name, split_name)
 
     result = pd.DataFrame(rows)
     result.to_csv(VALIDATION_DIR / "trees_metrics.csv", index=False)

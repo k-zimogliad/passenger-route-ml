@@ -1,0 +1,2 @@
+model,max_depth,min_samples_leaf,split,balanced_accuracy,accuracy,tn,fp,fn,tp,depth_order
+tree_d5,5,5,val,0.8987690875010447,0.9066666666666666,192,29,27,352,5

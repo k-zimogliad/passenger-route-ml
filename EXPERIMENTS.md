@@ -32,3 +32,42 @@
 | val | 0,8988 | 0,9067 |
 
 [Все измерения и матрицы ошибок](results/validation/trees_metrics.csv) · [Кривая глубины](results/validation/trees_depth_curve.csv) · [Влияние min_samples_leaf](results/validation/trees_min_leaf.csv) · [Сравнение с logreg](results/validation/trees_vs_logreg_val.csv) · [Устойчивость важности](results/validation/trees_importance_stability.csv)
+
+
+# Эксперименты участника 4
+
+## Сравнение моделей, абляция и фиксация выбора финальной модели, 18.12.2026
+
+Запуск — `python -m src.run_all` (последовательно выполнены `src.generator`, `src.split`, `baseline_majority`, `src.logreg`, `src.trees`, абляция на `val` и сводная оценка на `train` / `val`). Тестовая выборка `test.csv` не использовалась.
+
+### Правило выбора финальной модели (зафиксировано до открытия test)
+
+Финальная модель выбирается по максимуму `balanced_accuracy` на валидационной выборке `val`. При близости метрик в пределах `0,001` предпочтение отдаётся более простой и менее склонной к переобучению модели в порядке приоритета: `logreg` → `tree_d3` → `tree_d5` → `tree_dnone` → `baseline_majority`.
+
+### Сравнение моделей на train / val
+
+| Модель | BA train | BA val | Разрыв train − val | Прирост к baseline (val) | Accuracy train | Accuracy val | Матрица ошибок val |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `logreg` | 0,9421 | 0,9566 | -0,0145 | +0,4566 | 0,9472 | 0,9583 | `[[210, 11], [14, 365]]` |
+| `tree_dnone` | 0,9538 | 0,9037 | 0,0501 | +0,4037 | 0,9583 | 0,9117 | `[[193, 28], [25, 354]]` |
+| `tree_d5` | 0,9226 | 0,8988 | 0,0239 | +0,3988 | 0,9306 | 0,9067 | `[[192, 29], [27, 352]]` |
+| `tree_d3` | 0,8743 | 0,8750 | -0,0007 | +0,3750 | 0,8950 | 0,8933 | `[[178, 43], [21, 358]]` |
+| `baseline_majority` | 0,5000 | 0,5000 | 0,0000 | 0,0000 | 0,6322 | 0,6317 | `[[0, 221], [0, 379]]` |
+
+### Абляция признаков на val
+
+Проверены полный набор (`5` признаков), поочерёдное исключение `distance_m` и `briefing` и сокращённый набор без обоих (`3` признака) для `baseline_majority`, `logreg` (`C = 1`) и выбранного дерева `tree_d5` (`max_depth = 5`, `min_samples_leaf = 5`).
+
+| Модель | Все признаки (BA val) | Без `distance_m` (Δ BA val) | Без `briefing` (Δ BA val) | Без обоих (Δ BA val) |
+|---|---:|---:|---:|---:|
+| `baseline_majority` | 0,5000 | 0,5000 (0,0000) | 0,5000 (0,0000) | 0,5000 (0,0000) |
+| `logreg` | 0,9566 | 0,6062 (-0,3505) | 0,9491 (-0,0075) | 0,6269 (-0,3297) |
+| `tree_d5` | 0,8988 | 0,6245 (-0,2743) | 0,9154 (+0,0166) | 0,6313 (-0,2675) |
+
+Ключевой признак — `distance_m`: его удаление обрушивает `balanced_accuracy` на `val` у `logreg` на `0,3505` и у `tree_d5` на `0,2743`.
+
+### Зафиксированное решение перед открытием test (18.12.2026)
+
+По правилу выбора выбрана **`logreg`** (`ALL_FEATURES`, `C = 1.0`): она лидирует на `val` (`balanced_accuracy = 0,9566`, `accuracy = 0,9583`), опережает `tree_dnone` на `0,0530` и `tree_d5` на `0,0579` и не показывает переобучения (разрыв `train − val` равен `-0,0145`).
+
+[Сравнение моделей](results/validation/model_comparison.csv) · [Детальная абляция](results/ablation/ablation_metrics.csv) · [Сводка абляции](results/ablation/ablation_summary.csv) · [Анализ ошибок на val](results/validation/val_error_analysis.csv)

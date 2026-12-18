@@ -68,7 +68,6 @@ def splits() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     return df_train, df_val, df_test
 
 
-# Проверяет, что списки признаков не содержат скрытые переменные и служебные колонки
 def test_feature_lists_have_no_leakage() -> None:
     forbidden = set(HIDDEN_COLS) | {ID_COL, TARGET_COL}
     assert not (set(ALL_FEATURES) & forbidden)
@@ -77,7 +76,6 @@ def test_feature_lists_have_no_leakage() -> None:
     assert set(REDUCED_FEATURES) == set(ALL_FEATURES) - set(ABLATION_DROP_FEATURES)
 
 
-# Проверяет пропорции 60/20/20 и отсутствие пересечений по passenger_id между выборками
 def test_splits_cover_raw_dataset_without_overlap(
     raw_df: pd.DataFrame,
     splits: tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame],
@@ -106,7 +104,6 @@ def test_splits_cover_raw_dataset_without_overlap(
     assert (train_ids | val_ids | test_ids) == set(raw_df[ID_COL])
 
 
-# Проверяет сохранение стратификации и минимальную долю каждого класса (не менее 20%)
 def test_splits_preserve_stratification_and_class_balance(
     raw_df: pd.DataFrame,
     splits: tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame],
@@ -120,7 +117,6 @@ def test_splits_preserve_stratification_and_class_balance(
         assert pos_rate == pytest.approx(raw_pos_rate, abs=0.01)
 
 
-# Проверяет отсутствие скрытых переменных и соблюдение допустимых диапазонов в выборках
 def test_splits_exclude_hidden_columns_and_respect_schema(
     splits: tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame],
 ) -> None:
@@ -138,7 +134,6 @@ def test_splits_exclude_hidden_columns_and_respect_schema(
         assert set(df_split[ID_LUGGAGE].unique()).issubset({0, 1, 2, 3})
 
 
-# Проверяет воспроизводимость create_split() и соответствие сохранённым CSV
 def test_split_reproducibility_matches_saved_files(
     splits: tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame],
 ) -> None:
@@ -151,7 +146,6 @@ def test_split_reproducibility_matches_saved_files(
         assert df_a[ID_COL].tolist() == df_saved[ID_COL].tolist()
 
 
-# Проверяет стыковку обучения, прогноза, сохранения CSV и оценки baseline на val
 def test_baseline_pipeline_end_to_end(
     splits: tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame],
     tmp_path,
@@ -188,7 +182,6 @@ def test_baseline_pipeline_end_to_end(
     assert sum(sum(row) for row in matrix) == len(df_val)
 
 
-# Проверяет работу baseline на сокращённом наборе признаков и защиту от пустого train
 def test_baseline_supports_reduced_features_and_rejects_empty_train(
     splits: tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame],
 ) -> None:
@@ -202,7 +195,6 @@ def test_baseline_supports_reduced_features_and_rejects_empty_train(
         train_baseline(df_train.iloc[0:0], features=ALL_FEATURES)
 
 
-# Проверяет точность расчёта метрик и матрицы ошибок на контрольном примере
 def test_compute_metrics_values_and_matrix_sum() -> None:
     y_true = np.array([0, 0, 1, 1, 1])
     y_pred = np.array([0, 1, 1, 1, 0])
@@ -217,7 +209,6 @@ def test_compute_metrics_values_and_matrix_sum() -> None:
     assert sum(sum(row) for row in cm_list) == len(y_true)
 
 
-# Проверяет поочерёдные и совместный наборы абляции на baseline и построение графика
 def test_ablation_feature_sets_and_baseline_variants(
     splits: tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame],
     tmp_path,
@@ -262,7 +253,6 @@ def test_ablation_feature_sets_and_baseline_variants(
     assert fig_path.stat().st_size > 0
 
 
-# Проверяет, что абляция корректно различает одиночное и совместное исключение признаков
 def test_ablation_tracks_single_and_joint_feature_effects(
     splits: tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame],
 ) -> None:
@@ -309,7 +299,6 @@ def test_ablation_tracks_single_and_joint_feature_effects(
     assert summary_row[f"delta_without_{ID_BRIEFING}_val_ba"] < 0.0
 
 
-# Проверяет подключение logreg к абляции по умолчанию
 def test_ablation_includes_logreg_runner(
     splits: tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame],
 ) -> None:
@@ -332,7 +321,6 @@ def test_ablation_includes_logreg_runner(
     assert summary_row["delta_val_ba"] < 0.0
 
 
-# Проверяет автоматическое разрешение logreg при итоговой оценке и ошибку для неизвестной модели
 def test_evaluate_resolves_logreg_for_final_test_without_touching_real_test(
     splits: tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame],
     monkeypatch,
@@ -374,7 +362,6 @@ def test_evaluate_resolves_logreg_for_final_test_without_touching_real_test(
         evaluate_module.run_final_test_evaluation("unknown_model")
 
 
-# Проверяет сквозную валидационную оценку, сравнение baseline и logreg и разбор ошибок по группам
 def test_validation_evaluation_integrates_baseline_and_logreg(
     splits: tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame],
     monkeypatch,
@@ -430,7 +417,6 @@ def test_validation_evaluation_integrates_baseline_and_logreg(
     assert (tmp_path / "figures" / "p4_error_analysis_val.png").exists()
 
 
-# Проверяет выбор модели с учётом допуска равенства 0.001 и приоритета простоты
 def test_select_best_model_respects_tiebreak_tolerance() -> None:
     close_df = pd.DataFrame(
         [
@@ -458,7 +444,6 @@ def test_select_best_model_respects_tiebreak_tolerance() -> None:
     assert evaluate_module.select_best_model(clear_winner_df)["selected_model"] == MODEL_TREE_D5
 
 
-# Проверяет подключение выбранного дерева (tree_d5) к абляции по умолчанию
 def test_ablation_includes_tree_runner(
     splits: tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame],
 ) -> None:
@@ -480,7 +465,6 @@ def test_ablation_includes_tree_runner(
     assert summary_row["delta_val_ba"] < 0.0
 
 
-# Проверяет сохранение train/val-прогнозов деревьев и разрешение tree-раннера на итоговой оценке
 def test_trees_predictions_integrate_with_evaluate_and_test_runner(
     splits: tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame],
     monkeypatch,
@@ -542,7 +526,6 @@ def test_trees_predictions_integrate_with_evaluate_and_test_runner(
     ]
 
 
-# Проверяет полный запуск run_ablation() для всех подключённых моделей по умолчанию
 def test_run_ablation_runs_all_default_models(tmp_path) -> None:
     ablation_dir = tmp_path / "ablation"
     figure_path = tmp_path / "p4_ablation_val.png"

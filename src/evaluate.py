@@ -35,13 +35,8 @@ from src.constants import (
     VAL_PATH,
 )
 from src.logreg import train_logreg
+from src.metrics import compute_metrics
 from src.trees import fit_preprocessor, train_tree, transform_features
-
-# Пока src/metrics.py не добавлен участником 2, используем compute_metrics из src/baseline.py
-try:
-    from src.metrics import compute_metrics
-except ImportError:
-    from src.baseline import compute_metrics
 
 VALIDATION_DIR: Path = RESULTS_DIR / "validation"
 TEST_RESULTS_DIR: Path = RESULTS_DIR / "test"
@@ -63,10 +58,6 @@ def _model_tiebreak_rank(model_name: str) -> int:
     return len(MODEL_TIEBREAK_PRIORITY)
 
 
-def _normalize_cm(cm: Any) -> list[list[int]]:
-    return cm.tolist() if hasattr(cm, "tolist") else cm
-
-
 def _build_metric_row(
     model_name: str,
     split_name: str,
@@ -80,15 +71,15 @@ def _build_metric_row(
         "n_samples": len(y_true),
         "balanced_accuracy": float(metrics["balanced_accuracy"]),
         "accuracy": float(metrics["accuracy"]),
-        "confusion_matrix": str(_normalize_cm(metrics["confusion_matrix"])),
+        "confusion_matrix": str(metrics["confusion_matrix"]),
     }
 
 
-# Собирает метрики по всем сохранённым CSV-прогнозам для указанных выборок
 def collect_prediction_metrics(
     predictions_dir: Path = PREDICTIONS_DIR,
     splits: tuple[str, ...] = ("train", "val"),
 ) -> pd.DataFrame:
+    """Собирает метрики по сохранённым CSV-прогнозам для указанных выборок."""
     rows: list[dict[str, Any]] = []
 
     for split_name in splits:
@@ -118,8 +109,8 @@ def collect_prediction_metrics(
     return pd.DataFrame(rows)
 
 
-# Формирует сводную таблицу моделей с разрывом train/val и приростом к baseline
 def build_comparison_table(metrics_df: pd.DataFrame) -> pd.DataFrame:
+    """Формирует сводную таблицу моделей с разрывом train/val и приростом к baseline."""
     train_df = metrics_df[metrics_df["split"] == "train"].set_index("model")
     val_df = metrics_df[metrics_df["split"] == "val"].set_index("model")
 
@@ -189,11 +180,11 @@ def build_comparison_table(metrics_df: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-# Выбирает финальную модель по balanced_accuracy на val с учётом правила равенства до 0.001
 def select_best_model(
     comparison_df: pd.DataFrame,
     tolerance: float = 0.001,
 ) -> dict[str, Any]:
+    """Выбирает финальную модель по balanced_accuracy на val с учётом допуска равенства."""
     valid = comparison_df.dropna(subset=["val_balanced_accuracy"])
     if valid.empty:
         raise ValueError("Нет моделей с рассчитанной метрикой на валидационной выборке")
@@ -222,13 +213,13 @@ def select_best_model(
     }
 
 
-# Оценивает ошибки модели отдельно по палубам и по наличию пропуска возраста
 def analyze_errors_by_groups(
     df: pd.DataFrame,
     y_pred: np.ndarray,
     model_name: str,
     split_name: str,
 ) -> pd.DataFrame:
+    """Рассчитывает метрики модели отдельно по палубам и статусу пропуска возраста."""
     if len(df) != len(y_pred):
         raise ValueError("Длина df и массива предсказаний y_pred должна совпадать")
 
@@ -252,7 +243,6 @@ def analyze_errors_by_groups(
         y_true_grp = y_true_all[mask]
         y_pred_grp = y_pred_arr[mask]
         metrics = compute_metrics(y_true_grp, y_pred_grp)
-        cm_list = _normalize_cm(metrics["confusion_matrix"])
         acc = float(metrics["accuracy"])
 
         rows.append(
@@ -266,14 +256,13 @@ def analyze_errors_by_groups(
                 "balanced_accuracy": float(metrics["balanced_accuracy"]),
                 "accuracy": acc,
                 "error_rate": 1.0 - acc,
-                "confusion_matrix": str(cm_list),
+                "confusion_matrix": str(metrics["confusion_matrix"]),
             }
         )
 
     return pd.DataFrame(rows)
 
 
-# Строит график качества модели по палубам и статусу пропуска возраста
 def plot_group_errors(error_df: pd.DataFrame, output_path: Path) -> Path:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     model_name = str(error_df["model"].iloc[0])
@@ -362,8 +351,8 @@ def _align_predictions(df: pd.DataFrame, pred_path: Path) -> np.ndarray:
     return merged["y_pred"].to_numpy()
 
 
-# Выполняет сравнение моделей и анализ ошибок только на train и val без открытия test
 def run_validation_evaluation() -> dict[str, Any]:
+    """Выполняет сравнение моделей и групповой анализ ошибок на train/val."""
     df_val = pd.read_csv(VAL_PATH, encoding="utf-8")
     metrics_df = collect_prediction_metrics(PREDICTIONS_DIR, splits=("train", "val"))
     comparison_df = build_comparison_table(metrics_df)
@@ -394,7 +383,6 @@ def run_validation_evaluation() -> dict[str, Any]:
     }
 
 
-# Обучает логистическую регрессию и возвращает прогнозы для итоговой выборки
 def logreg_train_predict(
     df_train: pd.DataFrame,
     df_eval: pd.DataFrame,
@@ -410,7 +398,6 @@ def logreg_train_predict(
     return (model.predict_proba(prep.transform(df_eval))[:, 1] >= 0.5).astype(int)
 
 
-# Обучает решающее дерево и возвращает прогнозы для итоговой выборки
 def tree_train_predict(
     df_train: pd.DataFrame,
     df_eval: pd.DataFrame,
@@ -443,13 +430,12 @@ DEFAULT_TEST_RUNNERS: dict[
 }
 
 
-# Запускает однократную итоговую оценку выбранной модели и baseline на test
-# после переобучения на объединённой выборке train + val
 def run_final_test_evaluation(
     selected_model_name: str,
     train_predict_fn: Callable[[pd.DataFrame, pd.DataFrame, list[str], int], np.ndarray] | None = None,
     random_state: int = RANDOM_STATE,
 ) -> dict[str, Any]:
+    """Проводит однократную итоговую оценку на test после дообучения на train + val."""
     df_train = pd.read_csv(TRAIN_PATH, encoding="utf-8")
     df_val = pd.read_csv(VAL_PATH, encoding="utf-8")
     df_test = pd.read_csv(TEST_PATH, encoding="utf-8")
@@ -457,11 +443,8 @@ def run_final_test_evaluation(
 
     if train_predict_fn is None and selected_model_name != MODEL_BASELINE:
         train_predict_fn = DEFAULT_TEST_RUNNERS.get(selected_model_name)
-
-    if selected_model_name != MODEL_BASELINE and train_predict_fn is None:
-        raise ValueError(
-            f"Для итоговой оценки модели '{selected_model_name}' нужно передать train_predict_fn"
-        )
+        if train_predict_fn is None:
+            raise ValueError(f"Неизвестная модель для итоговой оценки: '{selected_model_name}'")
 
     baseline_model = train_baseline(
         df_train_val,

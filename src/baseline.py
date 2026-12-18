@@ -18,31 +18,18 @@ from src.constants import (
     VAL_PATH,
 )
 
-# Пока модуль src/metrics.py не реализован вторым участником, используем локальный расчёт
-# с тем же контрактом compute_metrics(y_true, y_pred)
-try:
-    from src.metrics import compute_metrics
-except ImportError:
-    from sklearn.metrics import accuracy_score, balanced_accuracy_score, confusion_matrix
-
-    def compute_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, Any]:
-        return {
-            "balanced_accuracy": float(balanced_accuracy_score(y_true, y_pred)),
-            "accuracy": float(accuracy_score(y_true, y_pred)),
-            "confusion_matrix": confusion_matrix(y_true, y_pred).tolist(),
-        }
-
+from src.metrics import compute_metrics
 
 VALIDATION_DIR: Path = RESULTS_DIR / "validation"
 
 
-# Обучает базовый классификатор самого частого класса на обучающей выборке
 def train_baseline(
     df_train: pd.DataFrame,
     features: list[str] | None = None,
     params: dict[str, Any] | None = None,
     random_state: int = RANDOM_STATE,
 ) -> DummyClassifier:
+    """Обучает базовый классификатор самого частого класса."""
     if df_train.empty:
         raise ValueError("df_train не должен быть пустым")
 
@@ -56,7 +43,6 @@ def train_baseline(
     return model
 
 
-# Возвращает предсказания базовой модели для переданной таблицы
 def predict_baseline(
     model: DummyClassifier,
     df: pd.DataFrame,
@@ -66,7 +52,6 @@ def predict_baseline(
     return model.predict(df[selected_features])
 
 
-# Сохраняет предсказания в формате <модель>_<выборка>.csv
 def save_predictions(
     df: pd.DataFrame,
     y_pred: np.ndarray,
@@ -88,7 +73,6 @@ def save_predictions(
     return output_path
 
 
-# Оценивает модель на указанной выборке и при необходимости сохраняет прогнозы
 def evaluate_split(
     model: DummyClassifier,
     df: pd.DataFrame,
@@ -103,21 +87,18 @@ def evaluate_split(
         save_predictions(df, y_pred, split_name)
 
     metrics = compute_metrics(y_true, y_pred)
-    cm = metrics["confusion_matrix"]
-    cm_list = cm.tolist() if hasattr(cm, "tolist") else cm
-
     return {
         "model": MODEL_BASELINE,
         "split": split_name,
         "n_samples": len(df),
         "balanced_accuracy": float(metrics["balanced_accuracy"]),
         "accuracy": float(metrics["accuracy"]),
-        "confusion_matrix": str(cm_list),
+        "confusion_matrix": str(metrics["confusion_matrix"]),
     }
 
 
-# Загружает train и val, обучает baseline и сохраняет прогнозы и метрики
 def run_baseline_validation() -> pd.DataFrame:
+    """Обучает baseline на train и сохраняет метрики и прогнозы для train/val."""
     df_train = pd.read_csv(TRAIN_PATH, encoding="utf-8")
     df_val = pd.read_csv(VAL_PATH, encoding="utf-8")
 

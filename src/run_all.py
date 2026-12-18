@@ -15,7 +15,6 @@ OPTIONAL_MODEL_MODULES: tuple[str, ...] = (
 )
 
 
-# Запускает модуль проекта как отдельный процесс из корня репозитория
 def _run_module(module_name: str) -> bool:
     if importlib.util.find_spec(module_name) is None:
         print(f"[пропуск] модуль {module_name} ещё не добавлен")
@@ -26,12 +25,12 @@ def _run_module(module_name: str) -> bool:
     return True
 
 
-# Последовательно воспроизводит этапы проекта от данных до сравнения на val
 def run_all(
     quick: bool = False,
     run_test: bool = False,
     test_model: str = MODEL_BASELINE,
 ) -> dict[str, Any]:
+    """Последовательно запускает этапы расчётов проекта от данных до итоговой оценки."""
     if not quick:
         _run_module("src.generator")
         _run_module("src.split")
@@ -66,7 +65,7 @@ def run_all(
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Полный запуск пайплайна проекта ПассажирМаршрут",
+        description="Полный запуск конвейера проекта ПассажирМаршрут",
     )
     parser.add_argument(
         "--quick",

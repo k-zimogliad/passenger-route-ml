@@ -25,13 +25,8 @@ from src.constants import (
     VAL_PATH,
 )
 from src.logreg import train_logreg
+from src.metrics import compute_metrics
 from src.trees import fit_preprocessor, train_tree, transform_features
-
-# Пока src/metrics.py не добавлен, используем compute_metrics из src/baseline.py
-try:
-    from src.metrics import compute_metrics
-except ImportError:
-    from src.baseline import compute_metrics
 
 ABLATION_DIR: Path = RESULTS_DIR / "ablation"
 
@@ -41,11 +36,6 @@ TrainPredictRunner = Callable[
 ]
 
 
-def _normalize_cm(cm: Any) -> list[list[int]]:
-    return cm.tolist() if hasattr(cm, "tolist") else cm
-
-
-# Обучает baseline_majority на заданном наборе признаков и возвращает прогнозы для train и val
 def baseline_train_predict(
     df_train: pd.DataFrame,
     df_val: pd.DataFrame,
@@ -58,7 +48,6 @@ def baseline_train_predict(
     return y_pred_train, y_pred_val
 
 
-# Обучает логистическую регрессию на заданном наборе признаков и возвращает прогнозы для train и val
 def logreg_train_predict(
     df_train: pd.DataFrame,
     df_val: pd.DataFrame,
@@ -76,7 +65,6 @@ def logreg_train_predict(
     return y_pred_train, y_pred_val
 
 
-# Обучает решающее дерево (по умолчанию выбранную конфигурацию tree_d5) и возвращает прогнозы
 def tree_train_predict(
     df_train: pd.DataFrame,
     df_val: pd.DataFrame,
@@ -98,7 +86,6 @@ def tree_train_predict(
     return clf.predict(x_train), clf.predict(x_val)
 
 
-# Возвращает словарь доступных моделей для абляции
 def get_default_runners() -> dict[str, TrainPredictRunner]:
     return {
         MODEL_BASELINE: baseline_train_predict,
@@ -107,8 +94,8 @@ def get_default_runners() -> dict[str, TrainPredictRunner]:
     }
 
 
-# Формирует наборы признаков для поочерёдного и совместного исключения
 def build_ablation_feature_sets() -> list[tuple[str, list[str], str]]:
+    """Формирует наборы признаков для поочерёдного и совместного исключения."""
     feature_sets: list[tuple[str, list[str], str]] = [
         ("full", list(ALL_FEATURES), "none"),
     ]
@@ -122,7 +109,6 @@ def build_ablation_feature_sets() -> list[tuple[str, list[str], str]]:
     return feature_sets
 
 
-# Возвращает подписи наборов признаков для диаграммы абляции
 def get_feature_set_labels() -> dict[str, str]:
     labels: dict[str, str] = {
         "full": f"Все признаки ({len(ALL_FEATURES)})",
@@ -138,7 +124,6 @@ def get_feature_set_labels() -> dict[str, str]:
     return labels
 
 
-# Проводит абляцию признаков (полный набор, без каждого по отдельности и без обоих) на train и val
 def run_ablation_for_model(
     df_train: pd.DataFrame,
     df_val: pd.DataFrame,
@@ -146,6 +131,7 @@ def run_ablation_for_model(
     runner: TrainPredictRunner,
     random_state: int = RANDOM_STATE,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Оценивает модель на полном наборе и при исключении признаков."""
     feature_sets = build_ablation_feature_sets()
 
     y_true_train = df_train[TARGET_COL].to_numpy()
@@ -183,7 +169,7 @@ def run_ablation_for_model(
                 "train_accuracy": train_acc,
                 "val_accuracy": val_acc,
                 "delta_val_acc_vs_full": val_acc - by_set["full"]["val_acc"],
-                "val_confusion_matrix": str(_normalize_cm(val_metrics["confusion_matrix"])),
+                "val_confusion_matrix": str(val_metrics["confusion_matrix"]),
             }
         )
 
@@ -209,7 +195,6 @@ def run_ablation_for_model(
     return detail_rows, summary_row
 
 
-# Строит график сравнения наборов признаков при абляции на val
 def plot_ablation_results(metrics_df: pd.DataFrame, output_path: Path) -> Path:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     models = list(dict.fromkeys(metrics_df["model"].tolist()))
@@ -280,13 +265,13 @@ def plot_ablation_results(metrics_df: pd.DataFrame, output_path: Path) -> Path:
     return output_path
 
 
-# Запускает абляцию на train/val для переданных или доступных по умолчанию моделей
 def run_ablation(
     runners: dict[str, TrainPredictRunner] | None = None,
     random_state: int = RANDOM_STATE,
     output_dir: Path = ABLATION_DIR,
     figure_path: Path = FIGURES_DIR / "p4_ablation_val.png",
 ) -> dict[str, pd.DataFrame]:
+    """Запускает абляцию на train/val и сохраняет таблицы и диаграмму."""
     active_runners = get_default_runners() if runners is None else runners
     if not active_runners:
         raise ValueError("Не передано ни одной модели для проведения абляции")
